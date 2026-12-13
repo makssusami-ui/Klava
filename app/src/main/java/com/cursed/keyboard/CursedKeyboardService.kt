@@ -1,7 +1,9 @@
 package com.cursed.keyboard
 
 import android.inputmethodservice.InputMethodService
+import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.LinearLayout
 import kotlin.random.Random
@@ -10,40 +12,43 @@ class CursedKeyboardService : InputMethodService() {
 
     private lateinit var sugButtons: List<Button>
     private var isShift = false
-    private val autoSabotageChance = 0.65
+    private val autoSabotageChance = 0.40
+
+    private val exactDict = mutableMapOf<String, MutableList<String>>()
+    private val randomPhrases = mutableListOf<String>()
 
     private val rows = listOf(
         listOf("й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х"),
         listOf("ф", "ы", "в", "а", "п", "р", "о", "л", "д", "ж", "э"),
         listOf("⇧", "я", "ч", "с", "м", "и", "т", "ь", "б", "ю", "⌫"),
-        listOf(",", "ПРОБЕЛ (РИСК)", ".")
+        listOf(",", "ПРОБЕЛ (40% РИСК)", ".", "↵")
     )
 
-    private val dictionary = mapOf(
-        "привет" to listOf("привет, пупсик", "чо надо, псина", "привет (я не мылся 4 дня)"),
-        "как" to listOf("каком кверху", "как у деда с простатой", "какать хочется"),
-        "дела" to listOf("дела у прокурора", "депрессия и геморрой", "долги по микрозаймам"),
-        "да" to listOf("пизда", "да, мой господин", "да (я вру)"),
-        "нет" to listOf("пидора ответ", "нет, иди нахуй", "неа, я в запое"),
-        "ок" to listOf("окей бумер", "отсоси колено", "очко себе зашей"),
-        "хорошо" to listOf("хуево на самом деле", "хочу пельменей", "хрю-хрю"),
-        "спс" to listOf("соси писю сладко", "спасибо в карман не положишь", "спермотоксикоз"),
-        "мама" to listOf("маман", "женщина которая меня родила", "главный босс"),
-        "я" to listOf("я, великий и ужасный", "я (у меня глисты)", "моя жалкая тушка"),
-        "ты" to listOf("ты, кусок мяса", "ты (кста воняешь)", "твое величество"),
-        "школа" to listOf("колония строгого режима", "шарага", "цирк уродов"),
-        "го" to listOf("го в дурку", "го сосаться", "го нахуй"),
-        "хз" to listOf("хуй знает", "хронический запор", "хочу зарплату")
-    )
+    override fun onCreate() {
+        super.onCreate()
+        loadDictionary()
+    }
 
-    private val suffixes = listOf(
-        "(я обкончался)", "бля", "нахуй", "(извините, пукнул)",
-        "в жопу", "и точка.", "по-братски", "(не баньте)", "с подливой"
-    )
-
-    private val cursedWords = listOf(
-        "пенис", "пельмени", "глисты", "кринж", "понос", "скуф", "биба"
-    )
+    private fun loadDictionary() {
+        try {
+            assets.open("cursed_dict.txt").bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    val parts = line.split("|", limit = 2)
+                    if (parts.size == 2) {
+                        val key = parts[0].trim().lowercase()
+                        val value = parts[1].trim()
+                        if (key == "__any__") {
+                            randomPhrases.add(value)
+                        } else {
+                            exactDict.getOrPut(key) { mutableListOf() }.add(value)
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            randomPhrases.add("я сломал словарь, вызывайте санитаров")
+        }
+    }
 
     override fun onCreateInputView(): View {
         val root = layoutInflater.inflate(R.layout.keyboard_view, null)
@@ -82,14 +87,24 @@ class CursedKeyboardService : InputMethodService() {
             for (label in row) {
                 val btn = Button(this).apply {
                     text = label
-                    textSize = if (label.length > 2) 13f else 17f
+                    textSize = if (label.length > 2) 12f else 17f
                     setTextColor(0xFFFFFFFF.toInt())
-                    setBackgroundColor(if (label.length > 1 || label == "⇧" || label == "⌫") 0xFF2C2C2E.toInt() else 0xFF3A3A3C.toInt())
+                    setBackgroundColor(
+                        when {
+                            label == "↵" -> 0xFF0A84FF.toInt()
+                            label.length > 1 || label == "⇧" || label == "⌫" -> 0xFF2C2C2E.toInt()
+                            else -> 0xFF3A3A3C.toInt()
+                        }
+                    )
                     setPadding(0, 0, 0, 0)
                     layoutParams = LinearLayout.LayoutParams(
                         0,
                         LinearLayout.LayoutParams.MATCH_PARENT,
-                        if (label.startsWith("ПРОБЕЛ")) 4.5f else 1f
+                        when {
+                            label.startsWith("ПРОБЕЛ") -> 4.2f
+                            label == "↵" -> 1.4f
+                            else -> 1f
+                        }
                     ).apply { setMargins(margin, 0, margin, 0) }
 
                     setOnClickListener { handleKeyPress(label) }
@@ -111,7 +126,18 @@ class CursedKeyboardService : InputMethodService() {
             "⇧" -> {
                 isShift = !isShift
             }
-            "ПРОБЕЛ (РИСК)" -> {
+            "↵" -> {
+                val editorInfo = currentInputEditorInfo
+                val action = editorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+                if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+                    ic.performEditorAction(action)
+                } else {
+                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                }
+                updateSuggestions()
+            }
+            "ПРОБЕЛ (40% РИСК)" -> {
                 val word = getCurrentWord()
                 if (word.isNotEmpty() && Random.nextDouble() < autoSabotageChance) {
                     val sugs = generateCursed(word)
@@ -152,18 +178,36 @@ class CursedKeyboardService : InputMethodService() {
 
     private fun generateCursed(word: String): List<String> {
         val clean = word.lowercase()
-        if (clean.isEmpty()) return listOf("я кста какаю", "скинь нюдсы", "маме привет")
-
-        dictionary[clean]?.let { return it }
-
-        for ((k, v) in dictionary) {
-            if (k.startsWith(clean) && clean.length >= 2) return v
+        if (clean.isEmpty()) {
+            return if (randomPhrases.isNotEmpty()) randomPhrases.shuffled().take(3)
+            else listOf("я кста на унитазе сижу", "товарищ майор одобряет", "маме привет")
         }
 
-        val r1 = "$word ${suffixes.random()}"
-        val r2 = "$word-${cursedWords.random()}"
-        val r3 = word.mapIndexed { i, c -> if (i % 2 == 1) c.uppercaseChar() else c.lowercaseChar() }.joinToString("") + " 🤡"
-        return listOf(r1, r2, r3)
+        exactDict[clean]?.let { list ->
+            if (list.isNotEmpty()) return list.shuffled().take(3)
+        }
+
+        for ((k, v) in exactDict) {
+            if (k.startsWith(clean) && clean.length >= 3 && v.isNotEmpty()) {
+                return v.shuffled().take(3)
+            }
+        }
+
+        // Разнообразные сценарии порчи для любых редких слов
+        val scenarios = listOf(
+            { "$word... ОЙ БЛЯТЬ НЕ ТО НАЖАЛ" },
+            { "так называемый «$word»" },
+            { "$word (пишу из-под кровати, меня ищут санитары)" },
+            { "недо-$word с привкусом отчаяния" },
+            { "$word? Не слышал, я в запое" },
+            { "[ДАННЫЕ УДАЛЕНЫ ТОВАРИЩЕМ МАЙОРОМ]" },
+            { "$word (если чё, это не я писал, телефон взломали)" },
+            { "${word}улечка-красотулечка, иди сюда" },
+            { "$word — звучит как диагноз" },
+            { if (randomPhrases.isNotEmpty()) "$word ${randomPhrases.random()}" else "$word (без негатива)" }
+        )
+
+        return scenarios.shuffled().take(3).map { it.invoke() }
     }
 
     private fun updateSuggestions() {
